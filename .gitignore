@@ -1,0 +1,17 @@
+# Python bytecode & local caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Runtime local data & user-specific config (may contain local paths or API keys)
+config.json
+reader_data.db
+reader_data.db-journal
+_cli_scratch/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
