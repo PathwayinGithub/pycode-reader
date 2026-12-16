@@ -220,7 +220,7 @@ def _highlight_code_html(code_text: str, lang: str = "python") -> str:
     return highlighted
 
 
-def render_markdown_html(md_text: str) -> str:
+def render_markdown_body(md_text: str) -> str:
     if not md_text:
         return ""
     raw_html = md_lib.markdown(
@@ -233,7 +233,10 @@ def render_markdown_html(md_text: str) -> str:
         code_raw = html.unescape(match.group(2))
         return _highlight_code_html(code_raw.rstrip("\n"), lang)
 
-    styled_html = _CODE_BLOCK_RE.sub(_repl, raw_html)
+    return _CODE_BLOCK_RE.sub(_repl, raw_html)
+
+
+def wrap_html_document(body_html: str) -> str:
     return f"""
     <html>
     <head>
@@ -285,9 +288,15 @@ def render_markdown_html(md_text: str) -> str:
         a {{ color: #58a6ff; text-decoration: none; }}
     </style>
     </head>
-    <body>{styled_html}</body>
+    <body>{body_html}</body>
     </html>
     """
+
+
+def render_markdown_html(md_text: str) -> str:
+    if not md_text:
+        return ""
+    return wrap_html_document(render_markdown_body(md_text))
 
 
 def clamp_pos_to_screen(x: int, y: int, width: int, height: int) -> Tuple[int, int]:
@@ -728,6 +737,8 @@ class ReaderPanel(QWidget):
         self._last_show_ts: float = 0.0
         self._modal_open: bool = False
         self._paper_window_memory: Dict[str, List[str]] = {}
+        self._active_scroll_anchor: str = ""
+        self._user_scrolled: bool = False
 
         self._render_timer = QTimer(self)
         self._render_timer.setInterval(45)
@@ -980,6 +991,7 @@ class ReaderPanel(QWidget):
 
         self.answer_browser = QTextBrowser()
         self.answer_browser.setOpenExternalLinks(True)
+        self.answer_browser.verticalScrollBar().actionTriggered.connect(self._on_user_scrolled)
         ai_lay.addWidget(self.answer_browser, 1)
 
         # Status + compact tools row
@@ -1413,6 +1425,8 @@ class ReaderPanel(QWidget):
         self.stop_generation()
         self.show_and_focus(anchor_pos=anchor_pos)
         self.followup_history.clear()
+        self._active_scroll_anchor = ""
+        self._user_scrolled = False
         self.tabs.setCurrentIndex(0)
 
         if self.cfg.scene_mode == "paper":
@@ -1582,22 +1596,63 @@ class ReaderPanel(QWidget):
         self.current_answer_md = full_text
         self._pending_render = True
 
+    def _on_user_scrolled(self, _action: int = 0) -> None:
+        self._user_scrolled = True
+
     def _flush_stream_render(self) -> None:
         if not self._pending_render:
             return
         self._pending_render = False
+        self._render_conversation(preserve_or_anchor=True)
+
+    def _render_conversation(self, preserve_or_anchor: bool = True) -> None:
         sb = self.answer_browser.verticalScrollBar()
-        at_bottom = sb.value() >= max(0, sb.maximum() - 30)
-        self.answer_browser.setHtml(render_markdown_html(self._compose_full_markdown()))
-        if at_bottom:
-            sb.setValue(sb.maximum())
+        old_val = sb.value()
+        self.answer_browser.setHtml(self._compose_conversation_html())
+        if not preserve_or_anchor:
+            return
+        if self._user_scrolled:
+            sb.setValue(min(old_val, sb.maximum()))
+        elif self._active_scroll_anchor:
+            self.answer_browser.scrollToAnchor(self._active_scroll_anchor)
+            if sb.value() > 8:
+                sb.setValue(sb.value() - 4)
+
+    def _compose_conversation_html(self) -> str:
+        chunks: List[str] = [render_markdown_body(self.current_answer_md)]
+        if self.followup_history:
+            accent = "#2ea043" if self.cfg.scene_mode == "paper" else "#388bfd"
+            card_bg = "#15231d" if self.cfg.scene_mode == "paper" else "#162030"
+            card_border = "#285a3c" if self.cfg.scene_mode == "paper" else "#2a476e"
+            badge_fg = "#7ee787" if self.cfg.scene_mode == "paper" else "#79c0ff"
+            for idx, (q, a) in enumerate(self.followup_history, start=1):
+                q_html = html.escape(q).replace("\n", "<br>")
+                ans_html = render_markdown_body(a)
+                chunks.append(
+                    f"""
+                    <hr style="border:none;border-top:1px solid #30363d;margin:14px 0 10px 0;">
+                    <p style="margin:0;padding:0;line-height:1px;"><a name="followup_{idx}">&#8203;</a></p>
+                    <table width="100%" cellspacing="0" cellpadding="0"
+                           style="background-color:{card_bg};border:1px solid {card_border};margin:2px 0 8px 0;">
+                        <tr>
+                            <td width="4" bgcolor="{accent}" style="padding:0;border:none;"></td>
+                            <td bgcolor="{card_bg}" style="padding:7px 10px;border:none;">
+                                <div style="color:{badge_fg};font-size:11px;font-weight:bold;margin-bottom:2px;">追问 #{idx}</div>
+                                <div style="color:#f0f6fc;font-size:13px;font-weight:bold;line-height:1.45;">{q_html}</div>
+                            </td>
+                        </tr>
+                    </table>
+                    {ans_html}
+                    """
+                )
+        return wrap_html_document("\n".join(chunks))
 
     def _compose_full_markdown(self) -> str:
         text = self.current_answer_md
         if self.followup_history:
             extra = []
-            for q, a in self.followup_history:
-                extra.append(f"\n\n---\n\n**追问：** {q}\n\n{a}")
+            for idx, (q, a) in enumerate(self.followup_history, start=1):
+                extra.append(f"\n\n---\n\n### 追问 #{idx}：{q}\n\n{a}")
             text += "".join(extra)
         return text
 
@@ -1614,7 +1669,7 @@ class ReaderPanel(QWidget):
         self.btn_stop.hide()
         if full_text:
             self.current_answer_md = full_text
-        self.answer_browser.setHtml(render_markdown_html(self._compose_full_markdown()))
+        self._render_conversation(preserve_or_anchor=True)
         model_name = get_active_model_name(self.cfg)
         self.lbl_status.setText(f"✅ {elapsed:.1f}s ({model_name})")
 
@@ -1669,9 +1724,9 @@ class ReaderPanel(QWidget):
 
         self.ed_followup.clear()
         self.followup_history.append((q, "*思考中...*"))
-        self.answer_browser.setHtml(render_markdown_html(self._compose_full_markdown()))
-        sb = self.answer_browser.verticalScrollBar()
-        sb.setValue(sb.maximum())
+        self._active_scroll_anchor = f"followup_{len(self.followup_history)}"
+        self._user_scrolled = False
+        self._render_conversation(preserve_or_anchor=True)
 
         sys_msg, user_msg = build_followup_prompt(
             self.current_ctx,
@@ -1700,7 +1755,7 @@ class ReaderPanel(QWidget):
             self._render_timer.stop()
             self.btn_stop.hide()
             self.followup_history[-1] = (q, f"> ❌ 追问出错: {err}")
-            self.answer_browser.setHtml(render_markdown_html(self._compose_full_markdown()))
+            self._render_conversation(preserve_or_anchor=True)
             self.lbl_status.setText("❌ 追问出错")
 
         def on_f_ok(full_txt: str, elapsed: float) -> None:
@@ -1708,7 +1763,7 @@ class ReaderPanel(QWidget):
             self.btn_stop.hide()
             ans = full_txt or self._followup_buf
             self.followup_history[-1] = (q, ans)
-            self.answer_browser.setHtml(render_markdown_html(self._compose_full_markdown()))
+            self._render_conversation(preserve_or_anchor=True)
             self.lbl_status.setText(f"✅ {elapsed:.1f}s")
 
         self._followup_worker.delta_received.connect(on_f_delta)
