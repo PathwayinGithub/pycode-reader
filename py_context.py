@@ -7,6 +7,7 @@ import builtins
 import hashlib
 import importlib
 import inspect
+import keyword
 import os
 import re
 from dataclasses import dataclass, field
@@ -113,6 +114,7 @@ class SymbolTrace:
     definitions: List[Tuple[int, str]] = field(default_factory=list)
     upstream_uses: List[Tuple[int, str]] = field(default_factory=list)
     downstream_uses: List[Tuple[int, str]] = field(default_factory=list)
+    project_callsites: List[str] = field(default_factory=list)
     local_project_def: str = ""
     library_doc: str = ""
 
@@ -195,6 +197,9 @@ class CodeContext:
             if sym.downstream_uses:
                 downs = "\n".join(f"- L{ln}: `{txt}`" for ln, txt in sym.downstream_uses[:4])
                 parts.append("**下游去向**\n" + downs)
+            if sym.project_callsites:
+                calls_md = "\n".join(f"```python\n{cs}\n```" for cs in sym.project_callsites[:3])
+                parts.append("**项目内调用点与传入参数线索**\n" + calls_md)
             if sym.local_project_def:
                 parts.append(f"**项目内源码定义**\n```{fence}\n" + sym.local_project_def + "\n```")
             if sym.library_doc:
@@ -273,6 +278,8 @@ class CodeContext:
                 lines.append("上游使用:\n" + "\n".join(f"  L{ln}: {txt}" for ln, txt in sym.upstream_uses[:5]))
             if sym.downstream_uses:
                 lines.append("下游使用:\n" + "\n".join(f"  L{ln}: {txt}" for ln, txt in sym.downstream_uses[:5]))
+            if sym.project_callsites:
+                lines.append("项目内调用处（含前文实参构造）:\n" + "\n---\n".join(sym.project_callsites[:4]))
             if sym.local_project_def:
                 lines.append("项目内目标源码:\n" + sym.local_project_def)
             if sym.library_doc:
@@ -601,30 +608,113 @@ def _extract_primary_symbols(selected_text: str) -> List[str]:
     """Extract ordered key identifiers / dotted calls from the selection."""
     ordered: List[str] = []
     seen = set()
+    skip_words = set(keyword.kwlist) | {
+        "True",
+        "False",
+        "None",
+        "self",
+        "cls",
+        "function",
+        "end",
+        "elseif",
+        "otherwise",
+        "switch",
+        "case",
+        "parfor",
+        "spmd",
+    }
+
+    # Strip quoted string literals so ".tmp" or text inside strings isn't parsed as symbols
+    cleaned = re.sub(r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"[^"\n]*"|\'[^\'\n]*\'', " ", selected_text)
 
     def add(sym: str) -> None:
         sym = sym.strip(".")
         if not sym or sym in seen:
             return
-        if sym in {"True", "False", "None", "self", "cls"}:
+        if sym in skip_words:
             return
         seen.add(sym)
         ordered.append(sym)
 
-    # First extract dotted expressions like np.linalg.norm, self.cfg.lr
-    for m in re.finditer(r"\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\b", selected_text):
+    # 1. Prioritize defined function/class names and their parameters
+    for m in re.finditer(r"^\s*(?:async\s+)?(?:def|class)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(([^)]*)\))?", cleaned, flags=re.M):
+        add(m.group(1))
+        if m.group(2):
+            for p_ident in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", m.group(2)):
+                add(p_ident)
+
+    for m in re.finditer(r"^\s*function\s+(?:(?:\[[^\]]*\]|[A-Za-z_]\w*)\s*=\s*)?([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?", cleaned, flags=re.M):
+        add(m.group(1))
+        if m.group(2):
+            for p_ident in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", m.group(2)):
+                add(p_ident)
+
+    # 2. Assignment LHS targets
+    for m in re.finditer(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=(?!=)", cleaned, flags=re.M):
+        add(m.group(1))
+
+    # 3. Dotted calls/attributes (e.g. torch.save, np.mean, path.with_suffix)
+    for m in re.finditer(r"\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\b", cleaned):
         expr = m.group(0)
         add(expr)
         root = expr.split(".")[0]
-        if root not in {"self", "cls"}:
-            add(root)
+        add(root)
 
-    # Then standalone identifiers (excluding keyword arg names before '=' when simple)
-    for m in re.finditer(r"\b[A-Za-z_][A-Za-z0-9_]*\b", selected_text):
-        ident = m.group(0)
-        add(ident)
+    # 4. Remaining standalone identifiers (ignore bare attribute names directly after '.')
+    for m in re.finditer(r"(?<!\.)\b[A-Za-z_][A-Za-z0-9_]*\b", cleaned):
+        add(m.group(0))
 
-    return ordered[:6]
+    return ordered[:8]
+
+
+def _find_project_callsites(
+    sym: str,
+    current_file: str,
+    sel_start: int,
+    sel_end: int,
+    project_dir: str,
+    max_sites: int = 4,
+) -> List[str]:
+    """Find where a function/class is called in current file and project_dir, including 2 preceding lines."""
+    if not sym or "." in sym or not re.fullmatch(r"[A-Za-z_]\w*", sym):
+        return []
+    call_pat = re.compile(rf"\b{re.escape(sym)}\s*\(")
+    def_pat = re.compile(rf"^\s*(?:async\s+)?(?:def|class|function)\b.*\b{re.escape(sym)}\b")
+    results: List[str] = []
+
+    search_files: List[Path] = []
+    seen = set()
+    if current_file and Path(current_file).exists():
+        p = Path(current_file)
+        search_files.append(p)
+        seen.add(str(p.resolve()).lower())
+    if project_dir:
+        for p in iter_project_py_files(Path(project_dir), max_files=400):
+            key = str(p.resolve()).lower()
+            if key not in seen:
+                search_files.append(p)
+                seen.add(key)
+
+    cur_resolved = str(Path(current_file).resolve()).lower() if current_file and Path(current_file).exists() else ""
+    for fpath in search_files:
+        try:
+            lines = fpath.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except Exception:
+            continue
+        is_cur = str(fpath.resolve()).lower() == cur_resolved
+        for ln, line in enumerate(lines, start=1):
+            if is_cur and sel_start > 0 and sel_start <= ln <= sel_end:
+                continue
+            if def_pat.match(line):
+                continue
+            if call_pat.search(line):
+                w_start = max(1, ln - 2)
+                w_end = min(len(lines), ln + 1)
+                block = "\n".join(f"  L{i}: {lines[i - 1]}" for i in range(w_start, w_end + 1))
+                results.append(f"# {fpath.name}:L{ln}\n{block}")
+                if len(results) >= max_sites:
+                    return results
+    return results
 
 
 def _infer_type_from_expr(expr: Optional[ast.AST], alias_map: Dict[str, str]) -> str:
@@ -1077,11 +1167,17 @@ def build_code_context(
                 if not tr.local_project_def:
                     tr.library_doc = _lookup_library_doc(tr.resolved_target)
 
+        if tr.kind in ("function", "class") and not tr.resolved_target:
+            tr.project_callsites = _find_project_callsites(
+                sym, chosen_path, start_line, end_line, project_dir
+            )
+
         if (
             sym == selected_text.strip()
             or tr.definitions
             or tr.upstream_uses
             or tr.downstream_uses
+            or tr.project_callsites
             or tr.local_project_def
             or tr.library_doc
             or tr.resolved_target
@@ -1103,7 +1199,7 @@ def build_code_context(
         enclosing_docstring=enclosing_docstring,
         imports_summary=imports_summary,
         nearby_code=nearby_code,
-        symbols=symbol_traces[:5],
+        symbols=symbol_traces[:7],
         syntax_notes=syntax_notes,
         candidate_files=candidates,
     )
