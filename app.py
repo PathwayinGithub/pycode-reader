@@ -12,8 +12,14 @@ from PyQt5.QtNetwork import QLocalServer, QLocalSocket
 from PyQt5.QtWidgets import QAction, QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from storage import AppConfig, ReaderStorage
-from ui_panel import HoverBadgeWidget, ReaderPanel
-from win_capture import WinGlobalInputManager
+from ui_panel import COPY_KEY_LABEL, HoverBadgeWidget, ReaderPanel
+
+if sys.platform == "win32":
+    from win_capture import WinGlobalInputManager as PlatformInputManager
+elif sys.platform == "darwin":
+    from mac_capture import MacGlobalInputManager as PlatformInputManager
+else:
+    from mac_capture import MacGlobalInputManager as PlatformInputManager
 
 
 INSTANCE_SERVER_NAME = "PyCodeReader_SingleInstance_v1"
@@ -28,7 +34,7 @@ def create_app_icon() -> QIcon:
     painter.setPen(QColor("#58a6ff"))
     painter.drawRoundedRect(3, 3, 58, 58, 14, 14)
 
-    font = QFont("Consolas", 23, QFont.Bold)
+    font = QFont("Menlo" if sys.platform == "darwin" else "Consolas", 23, QFont.Bold)
     painter.setFont(font)
     painter.setPen(QColor("#79c0ff"))
     painter.drawText(pix.rect(), Qt.AlignCenter, "Py?")
@@ -86,7 +92,7 @@ def main() -> int:
             return True
         return False
 
-    input_mgr = WinGlobalInputManager(hwnd=msg_hwnd, own_hwnd_check=is_own_hwnd)
+    input_mgr = PlatformInputManager(hwnd=msg_hwnd, own_hwnd_check=is_own_hwnd)
 
     def apply_input_settings() -> None:
         ok, err = input_mgr.register_hotkey(cfg.hotkey)
@@ -237,7 +243,7 @@ def main() -> int:
     else:
         tray.showMessage(
             "PyCode Reader 已在后台运行",
-            f"鼠标划词后点击 Py? 浮标，或按 {cfg.hotkey} 即可弹出解释卡片。",
+            f"鼠标划词后点击浮标，或按 {cfg.hotkey} / 双击 {COPY_KEY_LABEL} 即可弹出解释卡片。",
             QSystemTrayIcon.Information,
             2500,
         )

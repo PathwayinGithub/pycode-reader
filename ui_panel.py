@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -55,6 +56,11 @@ from py_context import CodeContext, build_code_context, build_paper_context
 from storage import AppConfig, ReaderStorage
 
 
+IS_MAC = sys.platform == "darwin"
+COPY_KEY_LABEL = "Cmd+C" if IS_MAC else "Ctrl+C"
+UI_FONT_STACK = '"PingFang SC", "Microsoft YaHei UI", "Helvetica Neue", "Segoe UI", sans-serif'
+MONO_FONT_STACK = 'Menlo, Monaco, Consolas, "Cascadia Code", monospace'
+
 _PYGMENTS_FORMATTER = HtmlFormatter(noclasses=True, style="monokai", nowrap=False)
 _CODE_BLOCK_RE = re.compile(
     r'<pre><code(?:\s+class="language-([^"]*)")?>(.*?)</code></pre>',
@@ -64,7 +70,7 @@ _CODE_BLOCK_RE = re.compile(
 DARK_QSS = """
 QWidget {
     color: #e6edf3;
-    font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    font-family: __UI_FONT_STACK__;
     font-size: 13px;
 }
 QFrame#PopupCard {
@@ -194,7 +200,7 @@ QScrollBar::handle:vertical {
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0;
 }
-"""
+""".replace("__UI_FONT_STACK__", UI_FONT_STACK)
 
 
 def _highlight_code_html(code_text: str, lang: str = "python") -> str:
@@ -209,7 +215,7 @@ def _highlight_code_html(code_text: str, lang: str = "python") -> str:
     )
     highlighted = highlighted.replace(
         "<pre>",
-        '<pre style="margin:0;font-family:Consolas,\'Cascadia Code\',monospace;font-size:12px;line-height:1.42;white-space:pre-wrap;">',
+        f'<pre style="margin:0;font-family:{MONO_FONT_STACK};font-size:12px;line-height:1.42;white-space:pre-wrap;">',
     )
     return highlighted
 
@@ -234,7 +240,7 @@ def render_markdown_html(md_text: str) -> str:
     <style>
         body {{
             color: #e6edf3;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-family: {UI_FONT_STACK};
             font-size: 13px;
             line-height: 1.58;
         }}
@@ -253,7 +259,7 @@ def render_markdown_html(md_text: str) -> str:
             color: #79c0ff;
             padding: 1px 4px;
             border-radius: 4px;
-            font-family: Consolas, "Cascadia Code", monospace;
+            font-family: {MONO_FONT_STACK};
             font-size: 12px;
         }}
         blockquote {{
@@ -304,7 +310,7 @@ def clamp_pos_to_screen(x: int, y: int, width: int, height: int) -> Tuple[int, i
 def _render_paper_quote_html(text: str) -> str:
     safe = html.escape(text.strip()).replace("\n", "<br>")
     return (
-        "<div style='color:#d2dce6;font-family:\"Microsoft YaHei UI\",\"Segoe UI\",sans-serif;"
+        f"<div style='color:#d2dce6;font-family:{UI_FONT_STACK};"
         "font-size:12.5px;line-height:1.48;padding:3px 6px;'>"
         f"{safe}</div>"
     )
@@ -313,7 +319,7 @@ def _render_paper_quote_html(text: str) -> str:
 class HoverBadgeWidget(QWidget):
     """Tiny non-activating floating button shown beside cursor after drag-selecting text."""
 
-    triggered = pyqtSignal(int, str, int, int)  # target_hwnd, window_title, cx, cy
+    triggered = pyqtSignal(int, str, int, int)  # target_hwnd/pid, window_title, cx, cy
 
     def __init__(self) -> None:
         super().__init__()
@@ -323,8 +329,9 @@ class HoverBadgeWidget(QWidget):
         self._anchor_y = 0
         self._scene_mode = "code"
 
+        base_flag = Qt.ToolTip if IS_MAC else Qt.Tool
         self.setWindowFlags(
-            Qt.Tool
+            base_flag
             | Qt.FramelessWindowHint
             | Qt.WindowStaysOnTopHint
             | Qt.WindowDoesNotAcceptFocus
@@ -365,7 +372,7 @@ class HoverBadgeWidget(QWidget):
                 border: 1.5px solid {border};
                 border-radius: 13px;
                 padding: 4px 10px;
-                font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+                font-family: {UI_FONT_STACK};
                 font-size: 12px;
                 font-weight: bold;
             }}
@@ -485,18 +492,20 @@ class SettingsDialog(QDialog):
         form_ui.addRow("当前场景模式:", self.cmb_scene_default)
 
         self.ed_hotkey = QLineEdit(self.cfg.hotkey)
-        self.ed_hotkey.setPlaceholderText("例如: Alt+Q, Ctrl+Alt+E, F9")
+        self.ed_hotkey.setPlaceholderText(
+            "例如: Ctrl+Alt+Q, Cmd+Shift+E, F9" if IS_MAC else "例如: Alt+Q, Ctrl+Alt+E, F9"
+        )
         form_ui.addRow("全局划词快捷键:", self.ed_hotkey)
 
-        self.chk_hover_badge = QCheckBox("鼠标拖选代码后自动弹出“Py? 解释”浮标（有道式划词）")
+        self.chk_hover_badge = QCheckBox("鼠标拖选后自动弹出划词浮标（有道式划词）")
         self.chk_hover_badge.setChecked(self.cfg.hover_badge_enabled)
         form_ui.addRow("", self.chk_hover_badge)
 
-        self.chk_hover_apps_only = QCheckBox("仅在开发/阅读应用（Antigravity/Codex/VS Code/浏览器/终端）显示浮标")
+        self.chk_hover_apps_only = QCheckBox("仅在开发/阅读应用（Antigravity/Codex/VS Code/浏览器/PDF等）显示浮标")
         self.chk_hover_apps_only.setChecked(self.cfg.hover_apps_only)
         form_ui.addRow("", self.chk_hover_apps_only)
 
-        self.chk_double_copy = QCheckBox("启用“快速双击 Ctrl+C”触发弹窗")
+        self.chk_double_copy = QCheckBox(f"启用“快速双击 {COPY_KEY_LABEL}”触发弹窗")
         self.chk_double_copy.setChecked(self.cfg.double_copy_trigger)
         form_ui.addRow("", self.chk_double_copy)
 
@@ -550,7 +559,7 @@ class SettingsDialog(QDialog):
         agy_detected = find_agy_executable(self.cfg.agy_path) or "未检测到"
         self.ed_agy_path = QLineEdit(self.cfg.agy_path)
         self.ed_agy_path.setPlaceholderText(f"留空自动检测 ({agy_detected})")
-        form_llm.addRow("agy.exe 路径:", self.ed_agy_path)
+        form_llm.addRow("agy CLI 路径:", self.ed_agy_path)
 
         self.cmb_agy_model = QComboBox()
         self.cmb_agy_model.setEditable(True)
@@ -566,7 +575,7 @@ class SettingsDialog(QDialog):
         codex_detected = find_codex_executable(self.cfg.codex_path) or "未检测到"
         self.ed_codex_path = QLineEdit(self.cfg.codex_path)
         self.ed_codex_path.setPlaceholderText(f"留空自动检测 ({codex_detected})")
-        form_llm.addRow("codex.exe 路径:", self.ed_codex_path)
+        form_llm.addRow("codex CLI 路径:", self.ed_codex_path)
 
         self.cmb_codex_model = QComboBox()
         self.cmb_codex_model.setEditable(True)
@@ -740,7 +749,8 @@ class ReaderPanel(QWidget):
         esc.activated.connect(self.hide)
 
     def _init_window_flags(self) -> None:
-        flags = Qt.Tool | Qt.FramelessWindowHint
+        base_flag = Qt.Window if IS_MAC else Qt.Tool
+        flags = base_flag | Qt.FramelessWindowHint
         if self.cfg.always_on_top or not self.cfg.popup_pinned:
             flags |= Qt.WindowStaysOnTopHint
         self.setWindowFlags(flags)
@@ -901,7 +911,7 @@ class ReaderPanel(QWidget):
         self.txt_manual = QPlainTextEdit()
         self.txt_manual.setPlaceholderText("在此粘贴或编辑要解释的 Python 代码、变量名或函数名...")
         self.txt_manual.setMaximumHeight(95)
-        self.txt_manual.setFont(QFont("Consolas", 10))
+        self.txt_manual.setFont(QFont("Menlo" if IS_MAC else "Consolas", 11 if IS_MAC else 10))
         man_btn_row = QHBoxLayout()
         btn_run_manual = QPushButton("解释此代码")
         btn_run_manual.setObjectName("PrimaryBtn")
@@ -1051,7 +1061,7 @@ class ReaderPanel(QWidget):
                     f"- {paper_tip}\n"
                     "- 选中**英文段落**：给出学术中文翻译 + 上下文逻辑 + 关键专业名词（是什么 & 起什么功能）。\n"
                     "- 选中**单个关键词/缩写**：讲清译名、原理/功能背景及在文中的作用。\n"
-                    "- 鼠标拖选后点击 **`文献 译`** 浮标，或按 **`" + self.cfg.hotkey + "`** / **双击 `Ctrl+C`** 呼出。"
+                    "- 鼠标拖选后点击 **`文献 译`** 浮标，或按 **`" + self.cfg.hotkey + f"`** / **双击 `{COPY_KEY_LABEL}`** 呼出。"
                 )
             )
         else:
@@ -1064,7 +1074,7 @@ class ReaderPanel(QWidget):
                 render_markdown_html(
                     "### 代码精读模式（Python / MATLAB）已就绪\n"
                     f"- {proj_tip}\n"
-                    "- **鼠标拖选代码**后点击出现的 **`Py/M 释`** 浮标，或按 **`" + self.cfg.hotkey + "`** / **双击 `Ctrl+C`**，即可在鼠标旁弹出卡片。\n"
+                    f"- **鼠标拖选代码**后点击出现的 **`Py/M 释`** 浮标，或按 **`{self.cfg.hotkey}`** / **双击 `{COPY_KEY_LABEL}`**，即可在鼠标旁弹出卡片。\n"
                     "- **未钉住**时点击外部自动收起；点击右上角 **`📌`** 可钉住继续阅读或追问。"
                 )
             )
@@ -1382,7 +1392,7 @@ class ReaderPanel(QWidget):
         self._apply_mode_layout()
         self.show_and_focus(anchor_pos)
         self.lbl_selection_meta.setText(window_title[:28] or "未检测到选区")
-        self.lbl_status.setText("未抓到选中文本，可双击 Ctrl+C 或在此粘贴代码")
+        self.lbl_status.setText(f"未抓到选中文本，可双击 {COPY_KEY_LABEL} 或在此粘贴代码")
         self.btn_manual_edit.setChecked(True)
         self.manual_container.setVisible(True)
         self.txt_manual.setFocus()

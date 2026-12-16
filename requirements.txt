@@ -3,3 +3,8 @@ markdown>=3.4
 Pygments>=2.14
 requests>=2.28
 PyMuPDF>=1.23
+
+# macOS global hotkey, pasteboard changeCount, and active window detection
+pynput>=1.7; sys_platform == "darwin"
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
+pyobjc-framework-Quartz>=10.0; sys_platform == "darwin"

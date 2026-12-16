@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import sys
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -16,10 +17,14 @@ DEFAULT_CONFIG_PATH = APP_DIR / "config.json"
 DEFAULT_DB_PATH = APP_DIR / "reader_data.db"
 
 
+def default_hotkey() -> str:
+    return "Ctrl+Alt+Q" if sys.platform == "darwin" else "Alt+Q"
+
+
 @dataclass
 class AppConfig:
     # Trigger settings
-    hotkey: str = "Alt+Q"
+    hotkey: str = field(default_factory=default_hotkey)
     double_copy_trigger: bool = True
     double_copy_window_ms: int = 450
     hover_badge_enabled: bool = True

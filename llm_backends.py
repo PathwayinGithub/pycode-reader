@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Dict, Generator, List, Optional, Tuple
@@ -40,16 +41,50 @@ def _ensure_cli_workdir() -> str:
     return str(CLI_WORK_DIR)
 
 
+def _build_cli_env(extra_bin_dir: Optional[str] = None) -> Dict[str, str]:
+    """Ensure GUI-launched subprocesses can find agy/codex/node on macOS and Windows."""
+    env = os.environ.copy()
+    if sys.platform != "win32":
+        home = Path.home()
+        extra_paths = [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            str(home / ".local" / "bin"),
+            str(home / ".agy" / "bin"),
+            str(home / ".npm-global" / "bin"),
+        ]
+        if extra_bin_dir:
+            extra_paths.insert(0, extra_bin_dir)
+        cur_path = env.get("PATH", "")
+        parts = [p for p in cur_path.split(os.pathsep) if p]
+        for ep in reversed(extra_paths):
+            if ep not in parts and Path(ep).exists():
+                parts.insert(0, ep)
+        env["PATH"] = os.pathsep.join(parts)
+    return env
+
+
 def find_agy_executable(configured_path: str = "") -> Optional[str]:
     if configured_path and Path(configured_path).exists():
         return str(Path(configured_path))
     in_path = shutil.which("agy") or shutil.which("agy.exe")
     if in_path:
         return in_path
-    candidates = [
-        Path.home() / "AppData" / "Local" / "agy" / "bin" / "agy.exe",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe",
-    ]
+    home = Path.home()
+    if sys.platform == "win32":
+        candidates = [
+            home / "AppData" / "Local" / "agy" / "bin" / "agy.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe",
+        ]
+    else:
+        candidates = [
+            home / ".local" / "bin" / "agy",
+            home / ".agy" / "bin" / "agy",
+            Path("/opt/homebrew/bin/agy"),
+            Path("/usr/local/bin/agy"),
+            Path("/Applications/Antigravity.app/Contents/Resources/app/bin/agy"),
+            Path("/Applications/Antigravity.app/Contents/Resources/bin/agy"),
+        ]
     for c in candidates:
         if c.exists() and c.is_file():
             return str(c)
@@ -63,10 +98,23 @@ def find_codex_executable(configured_path: str = "") -> Optional[str]:
     if in_path:
         return in_path
     home = Path.home()
-    candidates = [
-        home / ".codex" / "plugins" / ".plugin-appserver" / "codex.exe",
-        home / ".codex" / ".sandbox-bin" / "codex.exe",
-    ]
+    if sys.platform == "win32":
+        candidates = [
+            home / ".codex" / "plugins" / ".plugin-appserver" / "codex.exe",
+            home / ".codex" / ".sandbox-bin" / "codex.exe",
+        ]
+    else:
+        candidates = [
+            Path("/opt/homebrew/bin/codex"),
+            Path("/usr/local/bin/codex"),
+            home / ".npm-global" / "bin" / "codex",
+            home / ".local" / "bin" / "codex",
+            Path("/Applications/Codex.app/Contents/Resources/codex"),
+        ]
+        nvm_dir = home / ".nvm" / "versions" / "node"
+        if nvm_dir.exists():
+            for node_ver in sorted(nvm_dir.iterdir(), reverse=True):
+                candidates.append(node_ver / "bin" / "codex")
     for c in candidates:
         if c.exists() and c.is_file():
             return str(c)
@@ -359,10 +407,14 @@ def _stream_agy_cli(
 ) -> Generator[Tuple[str, str], None, None]:
     exe = find_agy_executable(cfg.agy_path)
     if not exe:
+        install_cmd = (
+            "`irm https://antigravity.google/cli/install.ps1 | iex`"
+            if sys.platform == "win32"
+            else "`curl -fsSL https://antigravity.google/cli/install.sh | sh`"
+        )
         yield (
             "error",
-            "未找到 `agy.exe`。请在设置中指定路径，或先在 PowerShell 运行：\n"
-            "`irm https://antigravity.google/cli/install.ps1 | iex`",
+            f"未找到 `agy` CLI。请在设置中指定路径，或先在终端运行：\n{install_cmd}",
         )
         return
 
@@ -384,6 +436,7 @@ def _stream_agy_cli(
         proc = subprocess.Popen(
             cmd,
             cwd=_ensure_cli_workdir(),
+            env=_build_cli_env(str(Path(exe).parent)),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -459,7 +512,7 @@ def _stream_codex_cli(
     if not exe:
         yield (
             "error",
-            "未找到 `codex.exe`。请在设置中指定路径，或先安装 Codex CLI。",
+            "未找到 `codex` CLI。请在设置中指定路径，或先安装 Codex CLI（例如 `npm install -g @openai/codex`）。",
         )
         return
 
@@ -484,6 +537,7 @@ def _stream_codex_cli(
         proc = subprocess.Popen(
             cmd,
             cwd=_ensure_cli_workdir(),
+            env=_build_cli_env(str(Path(exe).parent)),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

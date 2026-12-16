@@ -1,4 +1,4 @@
-# PyCode Reader — 双模式划词精读助手（代码精读 + 学术文献精读）
+# PyCode Reader — 双模式划词精读助手（Windows + macOS）
 
 有道词典式弹出窗口，支持一键切换两大阅读场景，方便在 Antigravity / Codex / VS Code / MATLAB / PDF 阅读器中随时划词查询。
 
@@ -16,22 +16,36 @@
 ## 弹出窗与触发方式
 
 - **鼠标划词浮标**：拖选内容后光标旁出现 **`Py/M 释`** 或 **`文献 译`** 小浮标（不抢焦点、3.6 秒自动消失）。
-- **全局快捷键 `Alt+Q`** 或 **双击 `Ctrl+C`**：直接弹出卡片并恢复原剪贴板。
+- **全局快捷键**：Windows 默认 **`Alt+Q`**；macOS 默认 **`Ctrl+Alt+Q`**（`Control + Option + Q`，避免误触发 Option 输入特殊字符）。
+- **快速双击复制**：Windows 连续两次 **`Ctrl+C`** / macOS 连续两次 **`Cmd+C`** 即可直接弹出卡片并恢复原剪贴板。
 - **有道式失焦收起 + `📌` 钉住**：未钉住时点回原窗口或按 `Esc` 自动收起；点亮 **`📌`** 固定对照阅读或继续追问；点 **`⤢`** 可展开绑定项目/绑定文献/历史记录。
 
-## 在新电脑安装与启动（Windows）
+---
 
-1. 克隆仓库并安装 Python 依赖（Python 3.9+ / Anaconda）：
-   ```powershell
-   git clone <你的 private 仓库地址>
-   cd tool_read_pycode
-   pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
-   ```
-2. 登录任一订阅 CLI（或直接在工具 **⚙ 设置** 中填写 OpenAI 兼容 / Gemini API Key）：
-   - **Antigravity CLI (`agy`，默认)**：
-     ```powershell
-     irm https://antigravity.google/cli/install.ps1 | iex
-     agy login
-     ```
-   - **Codex CLI (`codex`)**：安装 Codex 桌面端或 `npm install -g @openai/codex` 后执行 `codex login`。
-3. 双击 `start_tool.bat`（或运行 `python app.py`）启动；关闭窗口会收缩到右下角系统托盘。首次运行会自动生成本地 `config.json` 与 `reader_data.db`（已加入 `.gitignore`，不会上传个人路径、密钥或历史记录）。
+## 安装与启动
+
+### 1. Windows 安装与启动
+```powershell
+git clone https://github.com/PathwayinGithub/pycode-reader.git
+cd pycode-reader
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+- 登录任一订阅 CLI：`agy`（`irm https://antigravity.google/cli/install.ps1 | iex` 后运行 `agy login`）或 `codex`（或直接在弹窗 **⚙ 设置** 填写 API Key）。
+- 双击 `start_tool.bat`（或运行 `python app.py`）启动。
+
+### 2. macOS 安装与启动
+```bash
+git clone https://github.com/PathwayinGithub/pycode-reader.git
+cd pycode-reader
+pip3 install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+- 登录任一订阅 CLI：
+  - `agy`：`curl -fsSL https://antigravity.google/cli/install.sh | sh` 后运行 `agy login`
+  - 或 `codex`：`npm install -g @openai/codex` 后运行 `codex login`
+- 启动：在终端运行 `python3 app.py`，或直接双击 `start_mac.command`（首次双击若提示未授权，右键 `start_mac.command` → 打开，或运行 `chmod +x start_mac.command`）。
+- **macOS 权限提示（重要）**：
+  - **无需额外权限即可用**：连续按两次 **`Cmd+C`** 触发弹窗。
+  - **若需使用“全局快捷键 / 鼠标划词浮标 / 自动模拟 Cmd+C”**：请在 **系统设置 → 隐私与安全性 → 辅助功能（Accessibility）** 中勾选你启动本工具的终端（如 Terminal / iTerm2 / Warp）或 Python。
+  - **若需读取其他应用的窗口标题文件名**：可在 **隐私与安全性 → 屏幕录制** 中按需勾选（不勾选也完全正常使用，代码会自动在绑定项目目录内匹配片段）。
+
+首次运行会在本地自动生成 `config.json` 与 `reader_data.db`（已加入 `.gitignore`，不会上传个人路径、密钥或历史记录）。
